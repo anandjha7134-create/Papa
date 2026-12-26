@@ -23,8 +23,10 @@
           <input id="tvEmail" name="username" type="email" autocomplete="off" required>
           <label for="tvPassword">Password</label>
           <input id="tvPassword" name="password" type="password" autocomplete="new-password" required>
-          <label for="tvMfa">Two-factor code (if enabled)</label>
-          <input id="tvMfa" name="one-time-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+          <div id="tvMfaWrap" class="hidden">
+            <label for="tvMfa">Two-factor code</label>
+            <input id="tvMfa" name="one-time-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+          </div>
           <button id="tvLoginSubmit" type="submit">Sign in</button>
         </form>
         <p class="hint">If typing with the remote is difficult, <button id="showPhonePairing" class="link-button" type="button">pair with your phone instead</button>.</p>
@@ -35,6 +37,12 @@
         <div class="pair-codes">
           <div><canvas id="pairQr" width="240" height="240"></canvas><p>Scan to pair this TV</p></div>
           <div><canvas id="registerQr" width="200" height="200"></canvas><p>Create a MEGA account</p></div>
+        </div>
+        <div class="manual-pair">
+          <p class="pair-pin-label">Phone pairing PIN</p>
+          <p id="pairPin" class="pair-pin" aria-label="Four digit TV pairing PIN"></p>
+          <p>Open this address on your phone, then enter the PIN and your MEGA sign-in:</p>
+          <p id="pairShortUrl" class="pair-short-url">jhasahib9871-dev.github.io/webclient/webos-lite/pair.html</p>
         </div>
         <label for="pairTopic">Pairing topic</label>
         <input id="pairTopic" type="text" readonly>
