@@ -2,8 +2,11 @@
     "use strict";
 
     var state = {
-        topic: "", key: "", sid: "", masterKey: "", path: [], nodes: [], root: null, currentNode: null, selected: 0,
-        pairingTimer: null, pairSocket: null, streamSocket: null, audioContext: null, audioAt: 0,
+        topic: "", key: "", pin: "", sid: "", masterKey: "", userId: "", email: "",
+        autoLogin: false, sessionPending: false,
+        cloudConnecting: false,
+        path: [], nodes: [], root: null, currentNode: null, selected: 0,
+        pairingTimer: null, pairSockets: [], pairPollers: [], streamSocket: null, audioContext: null, audioAt: 0,
         gamepadTimer: null, canvasTimer: null, navigationTimer: null, gamepadButtons: [], keyboardButtons: {},
         navigationState: {}, mediaSource: null, mediaBuffer: null, mediaRequest: null,
         mediaObjectUrl: "", mediaGeneration: 0, mediaOffset: 0, mediaNode: null, mediaElement: null
@@ -31,6 +34,36 @@
         return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
 
+    function hex(bytes) {
+        var result = "";
+        var i;
+        for (i = 0; i < bytes.length; i++) {
+            result += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+        }
+        return result;
+    }
+
+    function keyFromPin(pin) {
+        var bytes = new Uint8Array(16);
+        var i;
+        for (i = 0; i < bytes.length; i++) { bytes[i] = pin.charCodeAt(i % pin.length); }
+        return bytes;
+    }
+
+    function stopPairing() {
+        state.pairSockets.forEach(function (socket) { socket.close(); });
+        state.pairSockets = [];
+        state.pairPollers.forEach(function (poller) {
+            poller.active = false;
+            poller.polling = false;
+            if (poller.timer) { window.clearInterval(poller.timer); }
+            if (poller.connectTimer) { window.clearTimeout(poller.connectTimer); }
+            if (poller.request) { poller.request.abort(); }
+        });
+        state.pairPollers = [];
+        if (state.pairingTimer) { window.clearTimeout(state.pairingTimer); state.pairingTimer = null; }
+    }
+
     function beginPairing() {
         if (!$("pairTopic") || !$("pairQr") || !window.MegaLiteQR) {
             $("phonePairPanel").classList.add("hidden");
@@ -40,21 +73,24 @@
         }
         var topicBytes = randomBytes(12);
         var keyBytes = randomBytes(16);
-        if (state.pairSocket) { state.pairSocket.close(); state.pairSocket = null; }
+        var pinBytes = randomBytes(4);
+        stopPairing();
         state.topic = "mega-tv-pair-" + base64url(topicBytes);
-        state.key = base64url(keyBytes);
+        state.key = hex(keyBytes);
+        state.pin = String(1000 + ((pinBytes[0] * 256 + pinBytes[1]) % 9000));
         $("tvLoginPanel").classList.add("hidden");
         $("phonePairPanel").classList.remove("hidden");
         $("pairTopic").value = state.topic;
-        var url = "https://anandjhaji7134-dev.github.io/webclient/webos-lite/pair.html#topic=" +
+        $("pairPin").textContent = state.pin;
+        var url = "https://jhasahib9871-dev.github.io/webclient/webos-lite/pair.html#topic=" +
             encodeURIComponent(state.topic) + "&key=" + encodeURIComponent(state.key);
         window.MegaLiteQR.draw($("pairQr"), url);
         window.MegaLiteQR.draw($("registerQr"), "https://mega.nz/register");
-        listenForPair();
-        if (state.pairingTimer) { window.clearTimeout(state.pairingTimer); }
+        listenForPair(state.topic, keyBytes);
+        listenForPair("mega-tv-pin-" + state.pin, keyFromPin(state.pin));
         state.pairingTimer = window.setTimeout(function () {
             if (!$("phonePairPanel").classList.contains("hidden")) {
-                if (state.pairSocket) { state.pairSocket.close(); state.pairSocket = null; }
+                stopPairing();
                 message("Pairing code expired. Create a new code to continue.", "error");
             }
         }, 300000);
@@ -156,40 +192,116 @@
         });
     }
 
-    function listenForPair() {
+    function receivePairMessage(subscription, item) {
+        if (!subscription.active || !item || !item.message) { return; }
+        if (item.time && item.time * 1000 < subscription.startedAt - 2000) { return; }
+        if (item.time && item.time * 1000 > Date.now() + 60000) { return; }
+        if (item.id && subscription.seen[item.id]) { return; }
+        if (item.id) { subscription.seen[item.id] = true; }
+        decryptPair(item.message, subscription.key).then(acceptPair).catch(function () {
+            message("The phone message could not be decrypted. Check that the pairing code is current.", "error");
+        });
+    }
+
+    function startPairPolling(subscription) {
+        if (!subscription.active || subscription.polling) { return; }
+        subscription.polling = true;
+        function poll() {
+            if (!subscription.active || !subscription.polling || subscription.request) { return; }
+            var xhr = new XMLHttpRequest();
+            var url = "https://ntfy.sh/" + encodeURIComponent(subscription.topic) +
+                "/json?poll=1&since=" + Math.floor(subscription.startedAt / 1000) + "&_=" + Date.now();
+            subscription.request = xhr;
+            xhr.open("GET", url, true);
+            xhr.timeout = 1800;
+            xhr.onload = function () {
+                var lines = xhr.responseText.split(/\r?\n/);
+                var i;
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    for (i = 0; i < lines.length; i++) {
+                        if (!lines[i]) { continue; }
+                        try { receivePairMessage(subscription, JSON.parse(lines[i])); }
+                        catch (parseError) { message("The pairing service returned an invalid message.", "error"); }
+                    }
+                }
+                subscription.request = null;
+            };
+            xhr.onerror = xhr.ontimeout = function () {
+                subscription.request = null;
+            };
+            xhr.send();
+        }
+        subscription.timer = window.setInterval(poll, 2000);
+        poll();
+    }
+
+    function listenForPair(topic, key) {
+        var subscription = {
+            topic: topic,
+            key: key,
+            active: true,
+            startedAt: Date.now(),
+            seen: {},
+            polling: false,
+            timer: null,
+            connectTimer: null,
+            request: null
+        };
+        state.pairPollers.push(subscription);
         if (!window.WebSocket) {
-            message("This TV browser does not support secure pairing over WebSocket.", "error");
+            startPairPolling(subscription);
             return;
         }
-        var socket = new WebSocket("wss://ntfy.sh/" + encodeURIComponent(state.topic) + "/ws");
-        state.pairSocket = socket;
+        var socket;
+        try { socket = new WebSocket("wss://ntfy.sh/" + encodeURIComponent(topic) + "/ws"); }
+        catch (error) {
+            startPairPolling(subscription);
+            return;
+        }
+        state.pairSockets.push(socket);
+        subscription.connectTimer = window.setTimeout(function () {
+            if (subscription.active && socket.readyState !== 1) { startPairPolling(subscription); }
+        }, 3000);
+        socket.onopen = function () {
+            if (subscription.connectTimer) {
+                window.clearTimeout(subscription.connectTimer);
+                subscription.connectTimer = null;
+            }
+        };
         socket.onmessage = function (event) {
-            var item;
             try {
-                item = JSON.parse(event.data);
-                if (item.message) {
-                    decryptPair(item.message).then(acceptPair).catch(function () {
-                        message("The phone message could not be decrypted. Check that the pairing code is current.", "error");
-                    });
-                }
+                receivePairMessage(subscription, JSON.parse(event.data));
             }
             catch (parseError) { message("The pairing service returned an invalid message.", "error"); }
         };
         socket.onerror = function () {
-            if (!$("phonePairPanel").classList.contains("hidden")) { message("Waiting for the phone pairing service…", "error"); }
+            if (subscription.connectTimer) {
+                window.clearTimeout(subscription.connectTimer);
+                subscription.connectTimer = null;
+            }
+            if (subscription.active && !$("phonePairPanel").classList.contains("hidden")) {
+                message("WebSocket pairing unavailable; checking for a phone session every two seconds…", "success");
+                startPairPolling(subscription);
+            }
         };
         socket.onclose = function () {
-            if (!$("phonePairPanel").classList.contains("hidden")) { window.setTimeout(listenForPair, 1500); }
+            if (subscription.connectTimer) {
+                window.clearTimeout(subscription.connectTimer);
+                subscription.connectTimer = null;
+            }
+            if (subscription.active && !$("phonePairPanel").classList.contains("hidden")) {
+                startPairPolling(subscription);
+            }
         };
     }
 
-    function decryptPair(value) {
+    function decryptPair(value, keyBytes) {
         var payload;
         if (!window.crypto || !window.crypto.subtle) {
             throw new Error("Secure pairing is not supported by this TV browser.");
         }
         payload = bytesFromBase64(value);
-        return window.crypto.subtle.importKey("raw", bytesFromBase64(state.key), "AES-GCM", false, ["decrypt"])
+        return window.crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
             .then(function (key) {
                 return window.crypto.subtle.decrypt({ name: "AES-GCM", iv: payload.slice(0, 12) }, key, payload.slice(12));
             })
@@ -199,8 +311,7 @@
     }
 
     function showTvLogin() {
-        if (state.pairSocket) { state.pairSocket.close(); state.pairSocket = null; }
-        if (state.pairingTimer) { window.clearTimeout(state.pairingTimer); state.pairingTimer = null; }
+        stopPairing();
         $("phonePairPanel").classList.add("hidden");
         $("tvLoginPanel").classList.remove("hidden");
         $("tvEmail").focus();
@@ -226,6 +337,10 @@
         window.MegaLiteAuth.login(email, password, pin).then(function (session) {
             acceptPair(session);
         }).catch(function (error) {
+            if (/\berror -16\b/.test(error.message)) {
+                $("tvMfaWrap").classList.remove("hidden");
+                $("tvMfa").focus();
+            }
             message("MEGA sign-in failed: " + error.message, "error");
         }).then(function () {
             $("tvPassword").value = "";
@@ -235,7 +350,10 @@
     }
 
     function acceptPair(data) {
-        if (!data || typeof data.sid !== "string" || typeof data.masterKey !== "string") {
+        if (state.sessionPending) { return; }
+        if (!data || typeof data.sid !== "string" || typeof data.masterKey !== "string" ||
+                typeof data.userId !== "string" || !data.userId ||
+                typeof data.email !== "string" || !data.email) {
             message("The phone sent an incomplete MEGA session. Pair again.", "error");
             return;
         }
@@ -255,8 +373,10 @@
         }
         state.sid = data.sid;
         state.masterKey = data.masterKey;
-        if (state.pairSocket) { state.pairSocket.close(); state.pairSocket = null; }
-        if (state.pairingTimer) { window.clearTimeout(state.pairingTimer); }
+        state.userId = data.userId;
+        state.email = data.email;
+        state.sessionPending = true;
+        stopPairing();
         $("signin").classList.add("hidden");
         $("drive").classList.remove("hidden");
         $("logout").classList.remove("hidden");
@@ -270,24 +390,61 @@
         }).catch(callback);
     }
 
+    function sessionLoadFailed(removeSavedSession) {
+        if (!state.autoLogin && !state.sessionPending) { return; }
+        state.autoLogin = false;
+        state.sessionPending = false;
+        if (removeSavedSession) {
+            try { window.localStorage.removeItem("megaLiteSession"); }
+            catch (storageError) { message("Could not clear the expired saved session.", "error"); }
+        }
+        $("drive").classList.add("hidden");
+        $("signin").classList.remove("hidden");
+        $("logout").classList.add("hidden");
+        beginPairing();
+    }
+
     function loadNodes() {
         if (!window.crypto || !window.crypto.subtle) {
             message("This TV browser does not support the cryptography required to decrypt your MEGA drive.", "error");
+            sessionLoadFailed(false);
             return;
         }
         megaRequest({ a: "f", c: 1 }, function (err, response) {
             var nodes;
-            if (err) { message("Could not load your MEGA drive: " + err.message, "error"); return; }
+            if (err) {
+                message("Could not load your MEGA drive: " + err.message, "error");
+                sessionLoadFailed(/error -15|error -13/.test(err.message));
+                return;
+            }
             nodes = response && response.f;
-            if (!nodes) { message("The MEGA response did not contain a file list.", "error"); return; }
+            if (!nodes) {
+                message("The MEGA response did not contain a file list.", "error");
+                sessionLoadFailed(true);
+                return;
+            }
             Promise.all(nodes.map(decodeNode)).then(function (decoded) {
                 state.nodes = decoded;
                 state.root = decoded.filter(function (node) { return node.t === 2; })[0] || null;
                 state.path = [];
                 renderNodes();
-                message("Drive loaded. Select a file or folder.", "success");
+                state.autoLogin = false;
+                state.sessionPending = false;
+                try {
+                    window.localStorage.setItem("megaLiteSession", JSON.stringify({
+                        sid: state.sid,
+                        masterKey: state.masterKey,
+                        userId: state.userId,
+                        email: state.email
+                    }));
+                    message("Drive loaded. Select a file or folder.", "success");
+                }
+                catch (storageError) {
+                    message("Drive loaded, but this TV could not save the session for automatic sign-in.", "error");
+                }
             }).catch(function (decodeError) {
                 message("Could not decrypt drive names: " + decodeError.message, "error");
+                sessionLoadFailed(true);
             });
         });
     }
@@ -540,31 +697,62 @@
 
     function startCloud() {
         var sessionFile = state.nodes.filter(function (node) { return node.name === ".webos-psp-session.json"; })[0];
+        if (state.cloudConnecting) { return; }
+        state.cloudConnecting = true;
+        $("preview").classList.remove("hidden");
+        $("playCloud").classList.add("hidden");
+        $("cloudControls").classList.remove("hidden");
         if (sessionFile && sessionFile.s <= 16384) {
             downloadNode(sessionFile, function (error, blob) {
                 if (!error) {
                     var reader = new FileReader();
                     reader.onload = function () {
                         try { showCloud(JSON.parse(reader.result)); }
-                        catch (parseError) { message("The cloud session file is invalid.", "error"); }
+                        catch (parseError) {
+                            state.cloudConnecting = false;
+                            message("The cloud session file is invalid.", "error");
+                        }
                     };
                     reader.readAsText(blob);
                     return;
                 }
+                state.cloudConnecting = false;
                 message("Could not read .webos-psp-session.json: " + error.message, "error");
             });
             return;
         }
-        var topic = window.prompt("Enter the ntfy topic shown by the Cloud PSP session workflow:");
-        if (!topic) { return; }
+        var topic = "";
+        try { topic = window.localStorage.getItem("cloudPspTopic") || ""; }
+        catch (storageError) { message("Could not read the saved Cloud PSP topic.", "error"); }
+        if (!topic) { topic = window.prompt("Enter the ntfy topic shown by the Cloud PSP session workflow:") || ""; }
+        if (!topic) {
+            state.cloudConnecting = false;
+            $("preview").classList.add("hidden");
+            $("cloudControls").classList.add("hidden");
+            return;
+        }
         if (!/^[A-Za-z0-9_-]{6,128}$/.test(topic)) {
+            state.cloudConnecting = false;
             message("The ntfy topic contains unsupported characters.", "error");
             return;
         }
+        try { window.localStorage.setItem("cloudPspTopic", topic); }
+        catch (storageError) { message("The Cloud PSP topic could not be saved; enter it again next time.", "error"); }
         message("Waiting for the cloud session…", "success");
-        if (!window.WebSocket) { message("This TV browser does not support Cloud PSP controls.", "error"); return; }
-        var socket = new WebSocket("wss://ntfy.sh/" + encodeURIComponent(topic) + "/ws");
+        if (!window.WebSocket) {
+            state.cloudConnecting = false;
+            message("This TV browser does not support Cloud PSP controls.", "error");
+            return;
+        }
+        var socket;
+        try { socket = new WebSocket("wss://ntfy.sh/" + encodeURIComponent(topic) + "/ws"); }
+        catch (socketError) {
+            state.cloudConnecting = false;
+            message("Could not connect to the Cloud PSP session topic.", "error");
+            return;
+        }
         var timeout = window.setTimeout(function () {
+            state.cloudConnecting = false;
             socket.close();
             message("No cloud session arrived before timeout.", "error");
         }, 120000);
@@ -584,6 +772,7 @@
         };
         socket.onerror = function () {
             window.clearTimeout(timeout);
+            state.cloudConnecting = false;
             message("Cloud session lookup failed. Check the ntfy topic and network.", "error");
         };
     }
@@ -594,10 +783,12 @@
         if (typeof session.url !== "string" ||
                 !/^https:\/\/[A-Za-z0-9-]+\.trycloudflare\.com\/?$/.test(session.url) ||
                 typeof session.token !== "string" || session.token.length < 32) {
+            state.cloudConnecting = false;
             message("The cloud session URL or token is invalid.", "error");
             return;
         }
         $("preview").classList.remove("hidden");
+        state.cloudConnecting = false;
         $("playCloud").classList.add("hidden");
         canvas.classList.remove("hidden");
         $("cloudControls").classList.remove("hidden");
@@ -833,8 +1024,12 @@
     $("playCloud").onclick = startCloud;
     $("logout").onclick = function () {
         stopMediaStream();
+        try { window.localStorage.removeItem("megaLiteSession"); }
+        catch (storageError) { message("Could not clear the saved MEGA session.", "error"); }
         state.sid = "";
         state.masterKey = "";
+        state.userId = "";
+        state.email = "";
         state.nodes = [];
         state.root = null;
         state.path = [];
@@ -848,7 +1043,29 @@
     document.addEventListener("keyup", keyup);
     window.addEventListener("load", function () {
         try {
-            beginPairing();
+            var saved;
+            var hasSavedSession = false;
+            try { saved = JSON.parse(window.localStorage.getItem("megaLiteSession") || "null"); }
+            catch (storageError) {
+                window.localStorage.removeItem("megaLiteSession");
+                saved = null;
+            }
+            hasSavedSession = !!(saved && typeof saved.sid === "string" && typeof saved.masterKey === "string" &&
+                    typeof saved.userId === "string" && typeof saved.email === "string" &&
+                    /^[A-Za-z0-9_-]{43}$/.test(saved.sid) && saved.userId && saved.email);
+            if (hasSavedSession) {
+                try { hasSavedSession = bytesFromBase64(saved.masterKey).length === 16; }
+                catch (keyError) { hasSavedSession = false; }
+            }
+            if (hasSavedSession) {
+                state.autoLogin = true;
+                message("Restoring your saved MEGA session…", "success");
+                acceptPair(saved);
+            }
+            else {
+                if (saved) { window.localStorage.removeItem("megaLiteSession"); }
+                beginPairing();
+            }
             state.navigationTimer = window.setInterval(pollPhysicalGamepad, 80);
         }
         catch (error) { message(error.message, "error"); }

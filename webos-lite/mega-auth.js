@@ -226,7 +226,12 @@
                 if (digest.getUint32(0) <= threshold) {
                     return base64url(buffer.slice(0, prefixLength));
                 }
-                return tryPrefix();
+                return new Promise(function (resolve, reject) {
+                    root.setTimeout(function () {
+                        try { resolve(tryPrefix()); }
+                        catch (error) { reject(error); }
+                    }, 0);
+                });
             });
         }
         return tryPrefix();
@@ -305,7 +310,8 @@
         return requestJson(apiUrl(sid), JSON.stringify([action])).then(function (result) {
             var value = result && result[0];
             if (typeof value === "number" && value < 0) {
-                var detail = value === -26 ? "Multi-factor authentication is required; enter your six-digit code." :
+                var detail = value === -16 ? "MEGA requires a two-factor code (error -16)." :
+                    value === -26 ? "Multi-factor authentication is required; enter your six-digit code." :
                     value === -4 ? "MEGA temporarily rate-limited this login. Wait and try again." :
                     value === -6 ? "MEGA temporarily blocked additional login attempts." :
                     "MEGA rejected the login (error " + value + "). Check the email, password, and MFA code.";
@@ -626,7 +632,12 @@
                         if (decryptedSession.length !== 255 || userHandle !== accountResult.u) {
                             throw new Error("The password or decrypted MEGA session did not validate.");
                         }
-                        return { sid: base64url(decryptedSession.slice(0, 43)), masterKey: base64url(masterKey) };
+                        return {
+                            sid: base64url(decryptedSession.slice(0, 43)),
+                            masterKey: base64url(masterKey),
+                            userId: accountResult.u,
+                            email: normalizedEmail
+                        };
                     });
                 });
             });
