@@ -43,13 +43,6 @@
         return result;
     }
 
-    function keyFromPin(pin) {
-        var bytes = new Uint8Array(16);
-        var i;
-        for (i = 0; i < bytes.length; i++) { bytes[i] = pin.charCodeAt(i % pin.length); }
-        return bytes;
-    }
-
     function stopPairing() {
         state.pairSockets.forEach(function (socket) { socket.close(); });
         state.pairSockets = [];
@@ -87,7 +80,7 @@
         window.MegaLiteQR.draw($("pairQr"), url);
         window.MegaLiteQR.draw($("registerQr"), "https://mega.nz/register");
         listenForPair(state.topic, keyBytes);
-        listenForPair("mega-tv-pin-" + state.pin, keyFromPin(state.pin));
+        listenForPair("mega-tv-pin-" + state.pin, window.MegaLitePairCrypto.keyFromPin(state.pin));
         state.pairingTimer = window.setTimeout(function () {
             if (!$("phonePairPanel").classList.contains("hidden")) {
                 stopPairing();
@@ -296,18 +289,10 @@
     }
 
     function decryptPair(value, keyBytes) {
-        var payload;
-        if (!window.crypto || !window.crypto.subtle) {
-            throw new Error("Secure pairing is not supported by this TV browser.");
+        if (!window.MegaLitePairCrypto) {
+            return Promise.reject(new Error("Secure pairing helper is unavailable."));
         }
-        payload = bytesFromBase64(value);
-        return window.crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
-            .then(function (key) {
-                return window.crypto.subtle.decrypt({ name: "AES-GCM", iv: payload.slice(0, 12) }, key, payload.slice(12));
-            })
-            .then(function (plain) {
-                return JSON.parse(decodeURIComponent(escape(String.fromCharCode.apply(null, new Uint8Array(plain)))));
-            });
+        return window.MegaLitePairCrypto.decryptSession(value, keyBytes);
     }
 
     function showTvLogin() {
