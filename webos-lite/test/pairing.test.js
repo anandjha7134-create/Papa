@@ -7,12 +7,16 @@ var webcrypto = require("crypto").webcrypto;
 var script = fs.readFileSync(__dirname + "/../pair.js", "utf8");
 var cryptoScript = fs.readFileSync(__dirname + "/../pair-crypto.js", "utf8");
 var appScript = fs.readFileSync(__dirname + "/../app.js", "utf8");
+var pairHtml = fs.readFileSync(__dirname + "/../pair.html", "utf8");
 
-function makeHarness(hash, pin, relayStatus, loginError) {
+function makeHarness(hash, pin, loginError) {
     var elements = {};
-    var request;
+    var networkCalls = 0;
     var statusValues = [];
-    var ids = ["pairForm", "status", "pairPin", "email", "password", "mfa", "submitPair", "mfaWrap"];
+    var ids = [
+        "pairForm", "status", "pairPin", "email", "password", "mfa", "submitPair",
+        "mfaWrap", "transferToken", "transferResult", "copyTransfer"
+    ];
     ids.forEach(function (id) {
         elements[id] = {
             value: "",
@@ -23,6 +27,7 @@ function makeHarness(hash, pin, relayStatus, loginError) {
             reset: function () {}
         };
     });
+    elements.transferResult.className = "hidden";
     elements.pairPin.value = pin || "";
     elements.email.value = "user@example.test";
     elements.password.value = "phone-password";
@@ -36,14 +41,17 @@ function makeHarness(hash, pin, relayStatus, loginError) {
         atob: function (value) { return Buffer.from(value, "base64").toString("binary"); },
         btoa: function (value) { return Buffer.from(value, "binary").toString("base64"); },
         fetch: function (url, options) {
-            request = { url: url, options: options };
-            return Promise.resolve({ ok: !relayStatus || relayStatus === 200, status: relayStatus || 200 });
+            networkCalls++;
+            return Promise.reject(new Error("Phone-to-TV pairing must not use network relays."));
         },
         history: { replaceState: function () {} }
     };
     var context = {
         window: browser,
-        document: { getElementById: function (id) { return elements[id]; } },
+        document: {
+            getElementById: function (id) { return elements[id]; },
+            execCommand: function () { return true; }
+        },
         Uint8Array: Uint8Array,
         Promise: Promise,
         JSON: JSON,
@@ -73,7 +81,7 @@ function makeHarness(hash, pin, relayStatus, loginError) {
     return {
         browser: browser,
         elements: elements,
-        request: function () { return request; },
+        networkCalls: function () { return networkCalls; },
         statuses: statusValues,
         submit: function () {
             elements.pairForm.onsubmit({ preventDefault: function () {} });
@@ -107,21 +115,22 @@ function repeated(character, count) {
     return result;
 }
 
-function runCase(hash, pin, topic, key) {
+function runCase(hash, pin, mode, key, pinCode) {
     var harness = makeHarness(hash, pin);
     return harness.submit().then(function () {
-        var request = harness.request();
-        assert.strictEqual(request.url, "https://ntfy.sh/" + topic);
-        assert.strictEqual(request.options.method, "POST");
-        assert.strictEqual(request.options.body, JSON.stringify(JSON.parse(request.options.body)));
-        assert.strictEqual(Object.prototype.hasOwnProperty.call(request.options, "headers"), false,
-            "ntfy publish must not set custom headers");
-        assert.strictEqual(harness.elements.status.textContent, "Encrypted session sent to the TV. You can close this page.");
+        var transfer = harness.elements.transferToken.value;
+        assert.ok(transfer.indexOf(mode + "1.") === 0);
+        assert.strictEqual(harness.elements.transferResult.className, "");
+        assert.strictEqual(harness.networkCalls(), 0, "direct pairing must not contact a relay");
+        assert.strictEqual(harness.elements.status.textContent, "Transfer code ready. Enter it on the TV to finish pairing.");
         assert.ok(harness.statuses.indexOf("Step 1/3: Connecting to MEGA...") !== -1);
         assert.ok(harness.statuses.indexOf("Step 2/3: Solving security challenge & deriving keys...") !== -1);
-        assert.ok(harness.statuses.indexOf("Step 3/3: Sending encrypted session to TV...") !== -1);
-        var ntfyMessage = JSON.parse(request.options.body);
-        return harness.browser.MegaLitePairCrypto.decryptSession(ntfyMessage, key).then(function (decoded) {
+        assert.ok(harness.statuses.indexOf("Step 3/3: Preparing the encrypted transfer code...") !== -1);
+        return harness.browser.MegaLitePairCrypto.decryptTransfer(
+            transfer,
+            mode === "q" ? qrKey : "",
+            pinCode
+        ).then(function (decoded) {
             assert.strictEqual(decoded.email, "user@example.test");
             assert.strictEqual(decoded.userId, "user-handle");
             assert.strictEqual(decoded.masterKey, "AAAAAAAAAAAAAAAAAAAAAA");
@@ -130,20 +139,11 @@ function runCase(hash, pin, topic, key) {
     });
 }
 
-function runRelayFailure() {
-    var harness = makeHarness("", "4829", 503);
-    return harness.submit().then(function () {
-        throw new Error("The relay failure should be reported.");
-    }, function (error) {
-        assert.ok(/^Step 3\/3 \(ntfy relay\) failed: HTTP 503:/.test(error.message), error.message);
-    });
-}
-
 function runMegaFailure() {
     var error = new Error("MEGA API request failed (HTTP 503).");
     error.httpStatus = 503;
     error.pairStep = "Step 1/3 (MEGA API)";
-    var harness = makeHarness("", "4829", 200, error);
+    var harness = makeHarness("", "4829", error);
     return harness.submit().then(function () {
         throw new Error("The MEGA failure should be reported.");
     }, function (failure) {
@@ -151,25 +151,37 @@ function runMegaFailure() {
     });
 }
 
+function runMfaFailure() {
+    var error = new Error("MEGA requires a two-factor code (error -26).");
+    error.pairStep = "Step 1/3 (MEGA API)";
+    var harness = makeHarness("", "4829", error);
+    return harness.submit().then(function () {
+        throw new Error("The MFA error should be shown.");
+    }, function (failure) {
+        assert.ok(failure.message.indexOf("error -26") !== -1);
+        assert.strictEqual(harness.elements.mfaWrap.className, "");
+    });
+}
+
 var pin = "4829";
 var pinBytes = expectedPinKey(pin);
-var pinKeyBase64 = Buffer.from(pinBytes).toString("base64").replace(/=+$/, "");
 var qrKey = "000102030405060708090a0b0c0d0e0f";
-var qrBytes = Buffer.from(qrKey, "hex");
 
-assert.strictEqual(appScript.indexOf("window.MegaLitePairCrypto.keyFromPin(state.pin)") !== -1, true);
-assert.strictEqual(appScript.indexOf("window.MegaLitePairCrypto.decryptSession(value, keyBytes)") !== -1, true);
+assert.strictEqual(script.indexOf("window.MegaLitePairCrypto.keyFromPin(pin)") !== -1, true);
+assert.strictEqual(appScript.indexOf("window.MegaLitePairCrypto.decryptTransfer(token, state.key, state.pin)") !== -1, true);
+assert.strictEqual(script.indexOf("ntfy.sh"), -1, "phone pairing must not call a third-party relay");
+assert.strictEqual(pairHtml.indexOf("ntfy.sh"), -1, "pair page must not include a third-party relay");
+assert.ok(pairHtml.indexOf("pair-crypto.js") !== -1);
 
-runCase("", pin, "mega-tv-pin-" + pin, pinBytes)
+runCase("", pin, "p", pinBytes, pin)
     .then(function () {
-        return runCase("#topic=mega-tv-pair-1234567890abcdef&key=" + qrKey,
-            "", "mega-tv-pair-1234567890abcdef", qrBytes);
+        return runCase("#key=" + qrKey, "", "q", null, "");
     })
     .then(runMegaFailure)
-    .then(runRelayFailure)
+    .then(runMfaFailure)
     .then(function () {
-        assert.strictEqual(pinKeyBase64.length, 22);
-        console.log("webos-lite QR/PIN publish-to-TV decryption tests passed");
+        assert.strictEqual(pinBytes.length, 16);
+        console.log("webos-lite QR/PIN direct transfer compatibility tests passed");
     })
     .catch(function (error) {
         console.error(error.stack || error.message);

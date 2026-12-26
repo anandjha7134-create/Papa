@@ -340,8 +340,9 @@
         return requestJson(apiUrl(sid), JSON.stringify([action]), "", 0, onChallenge).then(function (result) {
             var value = result && result[0];
             if (typeof value === "number" && value < 0) {
-                var detail = value === -16 ? "MEGA requires a two-factor code (error -16)." :
-                    value === -26 ? "Multi-factor authentication is required; enter your six-digit code." :
+                var detail = value === -9 ? "Invalid MEGA email or password, or the account could not be found (error -9)." :
+                    value === -16 ? "This MEGA account is blocked (error -16). Contact MEGA support." :
+                    value === -26 ? "MEGA requires a two-factor code (error -26)." :
                     value === -4 ? "MEGA temporarily rate-limited this login. Wait and try again." :
                     value === -6 ? "MEGA temporarily blocked additional login attempts." :
                     "MEGA rejected the login (error " + value + "). Check the email, password, and MFA code.";

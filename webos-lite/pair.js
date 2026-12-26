@@ -14,48 +14,11 @@
 
     function pairingDetails() {
         var pin = document.getElementById("pairPin").value.replace(/\s/g, "");
-        if (fragment.topic && fragment.key) {
-            if (!/^[A-Za-z0-9_-]{6,128}$/.test(fragment.topic)) {
-                throw new Error("The QR code contains an invalid pairing topic.");
-            }
-            return { topic: fragment.topic, key: window.MegaLitePairCrypto.keyFromQr(fragment.key) };
+        if (fragment.key) {
+            return { mode: "q", key: window.MegaLitePairCrypto.keyFromQr(fragment.key) };
         }
         if (!/^[0-9]{4}$/.test(pin)) { throw new Error("Scan the TV QR code or enter its four-digit PIN."); }
-        return { topic: "mega-tv-pin-" + pin, key: window.MegaLitePairCrypto.keyFromPin(pin) };
-    }
-
-    function postSession(details, session) {
-        if (typeof window.fetch !== "function") {
-            var fetchError = new Error("fetch is unavailable in this phone browser.");
-            fetchError.pairStep = "Step 3/3 (ntfy relay)";
-            return Promise.reject(fetchError);
-        }
-        return window.MegaLitePairCrypto.encryptSession(details.key, session)
-            .then(function (encrypted) {
-                return window.fetch("https://ntfy.sh/" + encodeURIComponent(details.topic), {
-                    method: "POST",
-                    credentials: "omit",
-                    referrerPolicy: "no-referrer",
-                    cache: "no-store",
-                    body: JSON.stringify(encrypted)
-                });
-            })
-            .then(function (response) {
-                if (!response.ok) {
-                    var httpError = new Error("ntfy rejected the encrypted session.");
-                    httpError.httpStatus = response.status;
-                    httpError.pairStep = "Step 3/3 (ntfy relay)";
-                    throw httpError;
-                }
-            }).catch(function (error) {
-                if (!error.pairStep) {
-                    error.pairStep = "Step 3/3 (ntfy relay)";
-                    if (error.message === "Failed to fetch" || error.name === "TypeError") {
-                        error.message = "network/CORS error (HTTP status unavailable): " + error.message;
-                    }
-                }
-                throw error;
-            });
+        return { mode: "p", key: window.MegaLitePairCrypto.keyFromPin(pin) };
     }
 
     form.onsubmit = function (event) {
@@ -87,19 +50,27 @@
         window.MegaLiteAuth.login(email, password, mfa, function (progress) {
             status.textContent = progress;
         }).then(function (session) {
-            status.textContent = "Step 3/3: Sending encrypted session to TV...";
-            return postSession(details, session);
+            status.textContent = "Step 3/3: Preparing the encrypted transfer code...";
+            return window.MegaLitePairCrypto.encryptSession(details.key, session).then(function (encrypted) {
+                var transfer = details.mode + "1." + encrypted;
+                document.getElementById("transferToken").value = transfer;
+                form.className = "hidden";
+                document.getElementById("transferResult").className = "";
+                status.textContent = "Transfer code ready. Enter it on the TV to finish pairing.";
+                window.history.replaceState(null, "", window.location.pathname);
+            }).catch(function (error) {
+                if (!error.pairStep) { error.pairStep = "Step 3/3 (local encryption)"; }
+                throw error;
+            });
         }).then(function () {
-            form.reset();
-            status.textContent = "Encrypted session sent to the TV. You can close this page.";
-            window.history.replaceState(null, "", window.location.pathname);
+            document.getElementById("password").value = "";
         }).catch(function (error) {
             var stage = error.pairStep || "Step 1/3 (MEGA API)";
             var detail = error.message || "Unknown error.";
             if (error.httpStatus && detail.indexOf("HTTP " + error.httpStatus) === -1) {
                 detail = "HTTP " + error.httpStatus + ": " + detail;
             }
-            if (/\berror -16\b/.test(error.message)) {
+            if (/\berror -26\b/.test(error.message)) {
                 document.getElementById("mfaWrap").className = "";
                 status.textContent = stage + " failed: " + detail + " Enter the two-factor code and try again.";
                 document.getElementById("mfa").focus();
@@ -109,5 +80,18 @@
             document.getElementById("password").value = "";
             submit.disabled = false;
         });
+    };
+
+    document.getElementById("copyTransfer").onclick = function () {
+        var input = document.getElementById("transferToken");
+        input.focus();
+        input.select();
+        try {
+            if (!document.execCommand("copy")) { throw new Error("Copy was not permitted by this browser."); }
+            status.textContent = "Transfer code copied. Paste it into the TV.";
+        }
+        catch (error) {
+            status.textContent = "Select and copy the transfer code manually, then paste it into the TV. " + error.message;
+        }
     };
 }());

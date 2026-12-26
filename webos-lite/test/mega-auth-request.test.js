@@ -81,7 +81,27 @@ auth.requestJson(apiUrl, "[]", "", 0).then(function (response) {
     assert.strictEqual(xhrCalls.length, 1);
     assert.strictEqual(xhrCalls[0].headers["Content-Type"], "text/plain;charset=UTF-8");
     assert.strictEqual(Object.prototype.hasOwnProperty.call(xhrCalls[0].headers, "X-Hashcash"), false);
-    console.log("webos-lite MEGA CORS request and XHR fallback tests passed");
+    var errorCode;
+    browser.fetch = function () {
+        return Promise.resolve({
+            status: 200,
+            ok: true,
+            json: function () { return Promise.resolve([errorCode]); }
+        });
+    };
+    function verifyError(code, expected) {
+        errorCode = code;
+        return browser.MegaLiteAuth.request({ a: "us0", user: "user@example.test" }).then(function () {
+            throw new Error("MEGA error " + code + " should be surfaced.");
+        }, function (error) {
+            assert.ok(error.message.indexOf(expected) !== -1, error.message);
+        });
+    }
+    return verifyError(-9, "Invalid MEGA email or password")
+        .then(function () { return verifyError(-16, "account is blocked"); })
+        .then(function () { return verifyError(-26, "two-factor code"); });
+}).then(function () {
+    console.log("webos-lite MEGA CORS, XHR fallback, and API error tests passed");
 }).catch(function (error) {
     console.error(error.stack || error.message);
     process.exitCode = 1;
