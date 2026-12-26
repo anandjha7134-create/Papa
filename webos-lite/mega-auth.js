@@ -249,65 +249,95 @@
         });
     }
 
-    function requestJson(url, body, proof, attempts) {
+    function requestJson(url, body, proof, attempts, onChallenge) {
         attempts = attempts || 0;
-        if (typeof root.fetch === "function") {
-            var options = {
-                method: "POST",
-                mode: "cors",
-                credentials: "omit",
-                cache: "no-store",
-                body: body
-            };
-            if (proof) { options.headers = { "X-Hashcash": proof }; }
-            return root.fetch(url, options).then(function (response) {
-                if (response.status === 402 && attempts < 3) {
-                    return hashcashProof(response.headers.get("X-Hashcash"))
-                        .then(function (nextProof) { return requestJson(url, body, nextProof, attempts + 1); });
-                }
-                if (!response.ok) { throw new Error("MEGA API request failed (HTTP " + response.status + ")."); }
-                return response.json();
+        function retryForChallenge(challenge) {
+            if (attempts >= 3) {
+                return Promise.reject(new Error("MEGA API security challenge retry limit reached (HTTP 402)."));
+            }
+            if (onChallenge) { onChallenge(); }
+            return hashcashProof(challenge).catch(function (error) {
+                error.pairStep = "Step 2/3 (security challenge)";
+                throw error;
+            }).then(function (nextProof) {
+                return requestJson(url, body, nextProof, attempts + 1, onChallenge);
             });
         }
-        return new Promise(function (resolve, reject) {
-            var xhr = new root.XMLHttpRequest();
-            xhr.open("POST", url, true);
-            xhr.timeout = 30000;
-            if (proof) { xhr.setRequestHeader("X-Hashcash", proof); }
-            xhr.onreadystatechange = function () {
-                if (xhr.readyState !== 4) { return; }
-                if (xhr.status === 402 && attempts < 3) {
-                    hashcashProof(xhr.getResponseHeader("X-Hashcash"))
-                        .then(function (nextProof) {
-                            requestJson(url, body, nextProof, attempts + 1).then(resolve, reject);
-                        }, reject);
-                    return;
-                }
-                if (xhr.status < 200 || xhr.status >= 300) {
-                    reject(new Error("MEGA API request failed (HTTP " + xhr.status + ")."));
-                    return;
-                }
-                try { resolve(JSON.parse(xhr.responseText)); }
-                catch (error) { reject(new Error("MEGA returned an invalid API response.")); }
-            };
-            xhr.onerror = function () { reject(new Error("Could not connect to MEGA. Check the TV's network connection.")); };
-            xhr.ontimeout = function () { reject(new Error("MEGA login timed out. Check the TV's network connection.")); };
-            xhr.send(body);
-        });
+        function xhrRequest() {
+            return new Promise(function (resolve, reject) {
+                var xhr = new root.XMLHttpRequest();
+                xhr.open("POST", url, true);
+                xhr.timeout = 30000;
+                xhr.setRequestHeader("Content-Type", "text/plain;charset=UTF-8");
+                if (proof) { xhr.setRequestHeader("X-Hashcash", proof); }
+                xhr.onreadystatechange = function () {
+                    if (xhr.readyState !== 4) { return; }
+                    if (xhr.status === 402 && attempts < 3) {
+                        retryForChallenge(xhr.getResponseHeader("X-Hashcash")).then(resolve, reject);
+                        return;
+                    }
+                    if (xhr.status < 200 || xhr.status >= 300) {
+                        var httpError = new Error("MEGA API request failed (HTTP " + xhr.status + ").");
+                        httpError.httpStatus = xhr.status;
+                        reject(httpError);
+                        return;
+                    }
+                    try { resolve(JSON.parse(xhr.responseText)); }
+                    catch (error) { reject(new Error("MEGA returned an invalid API response.")); }
+                };
+                xhr.onerror = function () {
+                    reject(new Error("XMLHttpRequest fallback failed (HTTP status unavailable; status 0, network/CORS error)."));
+                };
+                xhr.ontimeout = function () {
+                    reject(new Error("XMLHttpRequest fallback timed out (HTTP status unavailable; status 0)."));
+                };
+                xhr.send(body);
+            });
+        }
+        function fallbackFromFetch(fetchError) {
+            return xhrRequest().catch(function (xhrError) {
+                var fallbackError = new Error("Fetch failed (network/CORS error; HTTP status unavailable): " +
+                    fetchError.message + ". " + xhrError.message);
+                fallbackError.cause = fetchError;
+                fallbackError.httpStatus = xhrError.httpStatus;
+                throw fallbackError;
+            });
+        }
+        if (typeof root.fetch !== "function") { return xhrRequest(); }
+        var options = {
+            method: "POST",
+            mode: "cors",
+            credentials: "omit",
+            cache: "no-store",
+            headers: { "Content-Type": "text/plain;charset=UTF-8" },
+            body: body
+        };
+        if (proof) { options.headers["X-Hashcash"] = proof; }
+        var fetchRequest;
+        try { fetchRequest = root.fetch(url, options); }
+        catch (fetchError) { return fallbackFromFetch(fetchError); }
+        return fetchRequest.then(function (response) {
+            if (response.status === 402 && attempts < 3) {
+                return retryForChallenge(response.headers.get("X-Hashcash"));
+            }
+            if (!response.ok) {
+                var httpError = new Error("MEGA API request failed (HTTP " + response.status + ").");
+                httpError.httpStatus = response.status;
+                throw httpError;
+            }
+            return response.json();
+        }, fallbackFromFetch);
     }
 
     function apiUrl(sid) {
-        var host = root.location && root.location.hostname || "mega.nz";
-        var domain = host.split(".").slice(-3).join(".");
-        var language = root.lang || "en";
         var query = "id=" + String(new Date().getTime()) + Math.floor(Math.random() * 1000) +
-            "&v=2&lang=" + encodeURIComponent(language) + "&domain=" + encodeURIComponent(domain) + "&wcv=0";
+            "&v=3&lang=en&domain=meganz";
         if (sid) { query += "&sid=" + encodeURIComponent(sid); }
         return "https://g.api.mega.co.nz/cs?" + query;
     }
 
-    function apiRequest(action, sid) {
-        return requestJson(apiUrl(sid), JSON.stringify([action])).then(function (result) {
+    function apiRequest(action, sid, onChallenge) {
+        return requestJson(apiUrl(sid), JSON.stringify([action]), "", 0, onChallenge).then(function (result) {
             var value = result && result[0];
             if (typeof value === "number" && value < 0) {
                 var detail = value === -16 ? "MEGA requires a two-factor code (error -16)." :
@@ -319,6 +349,9 @@
             }
             if (!value || typeof value !== "object") { throw new Error("MEGA returned an invalid login response."); }
             return value;
+        }).catch(function (error) {
+            if (!error.pairStep) { error.pairStep = "Step 1/3 (MEGA API)"; }
+            throw error;
         });
     }
 
@@ -580,13 +613,21 @@
         return trimLimbs(result);
     }
 
-    function login(email, password, pin) {
+    function login(email, password, pin, onProgress) {
         var normalizedEmail = email.trim().toLowerCase();
+        function progress(step) {
+            if (typeof onProgress === "function") { onProgress(step); }
+        }
+        function hashcashProgress() {
+            progress("Step 2/3: Solving security challenge & deriving keys...");
+        }
         if (!normalizedEmail || !password) { return Promise.reject(new Error("Enter your MEGA email and password.")); }
         if (!root.crypto || !root.crypto.subtle) {
             return Promise.reject(new Error("This phone browser does not support the cryptography required for MEGA login."));
         }
-        return apiRequest({ a: "us0", user: normalizedEmail }).then(function (account) {
+        progress("Step 1/3: Connecting to MEGA...");
+        return apiRequest({ a: "us0", user: normalizedEmail }, null, hashcashProgress).then(function (account) {
+            progress("Step 2/3: Solving security challenge & deriving keys...");
             var version = Number(account.v) || 1;
             var passwordKey;
             var authHashPromise;
@@ -616,7 +657,7 @@
             return authHashPromise.then(function (userHash) {
                 var request = { a: "us", user: normalizedEmail, uh: userHash };
                 if (pin) { request.mfa = pin; }
-                return apiRequest(request);
+                return apiRequest(request, null, hashcashProgress);
             }).then(function (accountResult) {
                 if (accountResult.tsid) {
                     throw new Error("MEGA requires account recovery before this login can continue.");
@@ -641,6 +682,11 @@
                     });
                 });
             });
+        }).catch(function (error) {
+            if (!error.pairStep) {
+                error.pairStep = "Step 2/3 (key derivation)";
+            }
+            throw error;
         });
     }
 
@@ -655,6 +701,7 @@
             decryptEcb: decryptEcb,
             parsePrivateKey: parsePrivateKey,
             apiUrl: apiUrl,
+            requestJson: requestJson,
             hashcashProof: hashcashProof
         }
     };
