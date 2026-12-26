@@ -7,7 +7,7 @@ var fetchCalls = [];
 var xhrCalls = [];
 var challengeToken = Buffer.alloc(48, 7).toString("base64").replace(/=+$/, "");
 var browser = {
-    location: { hostname: "jhasahib9871-dev.github.io" },
+    location: { hostname: "anandjha7134-create.github.io" },
     btoa: function (value) { return Buffer.from(value, "binary").toString("base64"); },
     atob: function (value) { return Buffer.from(value, "base64").toString("binary"); },
     setTimeout: setTimeout,

@@ -62,14 +62,17 @@ async function loginUsingFixture(version, fixture) {
     const originalFetch = globalThis.fetch;
     let sawAuthentication = false;
     globalThis.fetch = async function (url, options) {
-        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=2&lang=en&domain=mega\.nz&wcv=0$/);
+        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=3&lang=en&domain=meganz(?:&sid=[A-Za-z0-9_-]+)?$/);
         assert.equal(options.method, "POST");
-        assert.equal(Object.prototype.hasOwnProperty.call(options, "headers"), false);
+        assert.equal(options.headers["Content-Type"], "text/plain;charset=UTF-8");
         const action = JSON.parse(options.body)[0];
         if (action.a === "us0") {
             return { ok: true, json: async function () { return [{ v: version, s: base64url(fixture.salt) }]; } };
         }
-        assert.equal(action.a, "us");
+        assert.ok(action.a === "us" || action.a === "ug");
+        if (action.a === "ug") {
+            return { ok: true, json: async function () { return [{}]; } };
+        }
         sawAuthentication = true;
         if (version === 2) {
             assert.equal(action.uh, base64url(fixture.derivedKey.slice(16, 32)));
@@ -105,7 +108,8 @@ async function loginUsingLegacyBrowser(version, fixture) {
         if (action.a === "us0") {
             return [{ v: version, s: base64url(fixture.salt) }];
         }
-        assert.equal(action.a, "us");
+        assert.ok(action.a === "us" || action.a === "ug");
+        if (action.a === "ug") { return [{}]; }
         return [{
             u: fixture.userHandle,
             k: base64url(aesEncrypt(version === 2 ? fixture.derivedKey.slice(0, 16) : fixture.passwordKey, fixture.masterKey)),
@@ -116,10 +120,10 @@ async function loginUsingLegacyBrowser(version, fixture) {
     function XMLHttpRequest() {}
     XMLHttpRequest.prototype.open = function (method, url) {
         assert.equal(method, "POST");
-        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=2&lang=en&domain=mega\.nz&wcv=0$/);
+        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=3&lang=en&domain=meganz(?:&sid=[A-Za-z0-9_-]+)?$/);
     };
-    XMLHttpRequest.prototype.setRequestHeader = function () {
-        assert.fail("MEGA requests must not set custom headers");
+    XMLHttpRequest.prototype.setRequestHeader = function (name) {
+        assert.equal(name, "Content-Type");
     };
     XMLHttpRequest.prototype.send = function (body) {
         const action = JSON.parse(body)[0];
@@ -161,10 +165,10 @@ async function testHashcashFetchRetry() {
     let calls = 0;
     globalThis.fetch = async function (url, options) {
         calls++;
-        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=2&lang=en&domain=mega\.nz&wcv=0$/);
+        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=3&lang=en&domain=meganz(?:&sid=[A-Za-z0-9_-]+)?$/);
         assert.equal(options.method, "POST");
         if (calls === 1) {
-            assert.equal(Object.prototype.hasOwnProperty.call(options, "headers"), false);
+            assert.equal(options.headers["Content-Type"], "text/plain;charset=UTF-8");
             return {
                 status: 402,
                 headers: { get: function (name) {
@@ -190,10 +194,10 @@ async function testHashcashLegacyXhrRetry() {
     function XMLHttpRequest() { this.headers = {}; }
     XMLHttpRequest.prototype.open = function (method, url) {
         assert.equal(method, "POST");
-        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=2&lang=en&domain=mega\.nz&wcv=0$/);
+        assert.match(url, /^https:\/\/g\.api\.mega\.co\.nz\/cs\?id=\d+&v=3&lang=en&domain=meganz(?:&sid=[A-Za-z0-9_-]+)?$/);
     };
     XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-        assert.equal(name, "X-Hashcash");
+        assert.ok(name === "Content-Type" || name === "X-Hashcash");
         this.headers[name] = value;
     };
     XMLHttpRequest.prototype.getResponseHeader = function (name) {
