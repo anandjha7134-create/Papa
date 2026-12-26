@@ -72,19 +72,8 @@
             });
     }
 
-    function unwrapMessage(value) {
-        if (typeof value !== "string") { throw new Error("The ntfy session message is not text."); }
-        try {
-            var parsed = JSON.parse(value);
-            if (typeof parsed === "string") { return parsed; }
-            if (parsed && typeof parsed.message === "string") { return parsed.message; }
-        }
-        catch (ignore) {}
-        return value;
-    }
-
-    function decryptSession(value, keyBytes) {
-        var payload = decodeBase64(unwrapMessage(value));
+    function decryptPayload(value, keyBytes) {
+        var payload = decodeBase64(value);
         if (payload.length < 29) { return Promise.reject(new Error("The encrypted session is truncated.")); }
         return root.crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
             .then(function (key) {
@@ -98,11 +87,21 @@
             });
     }
 
+    function decryptTransfer(value, qrKey, pin) {
+        var match = /^([qp])1\.([A-Za-z0-9_-]+)$/.exec(value);
+        var keyBytes;
+        if (!match) { return Promise.reject(new Error("The transfer code format is invalid.")); }
+        try {
+            keyBytes = match[1] === "q" ? keyFromQr(qrKey) : keyFromPin(pin);
+        }
+        catch (error) { return Promise.reject(error); }
+        return decryptPayload(match[2], keyBytes);
+    }
+
     root.MegaLitePairCrypto = {
         keyFromPin: keyFromPin,
         keyFromQr: keyFromQr,
         encryptSession: encryptSession,
-        decryptSession: decryptSession,
-        unwrapMessage: unwrapMessage
+        decryptTransfer: decryptTransfer
     };
 }(typeof window === "undefined" ? globalThis : window));

@@ -33,7 +33,7 @@
       </div>
       <div id="phonePairPanel" class="signin-panel hidden">
         <h2>Pair this TV with your phone</h2>
-        <p>The pairing key stays in the QR URL fragment and is never sent to the pairing service.</p>
+        <p>The QR key stays in this TV and the phone URL. No relay service is used; transfer the encrypted code locally.</p>
         <div class="pair-codes">
           <div><canvas id="pairQr" width="240" height="240"></canvas><p>Scan to pair this TV</p></div>
           <div><canvas id="registerQr" width="200" height="200"></canvas><p>Create a MEGA account</p></div>
@@ -41,11 +41,12 @@
         <div class="manual-pair">
           <p class="pair-pin-label">Phone pairing PIN</p>
           <p id="pairPin" class="pair-pin" aria-label="Four digit TV pairing PIN"></p>
-          <p>Open this address on your phone, then enter the PIN and your MEGA sign-in:</p>
+          <p>Open this address on your phone, sign in, then paste the encrypted transfer code below. Enter the PIN on the phone only when pairing without scanning the QR.</p>
           <p id="pairShortUrl" class="pair-short-url">jhasahib9871-dev.github.io/webclient/webos-lite/pair.html</p>
         </div>
-        <label for="pairTopic">Pairing topic</label>
-        <input id="pairTopic" type="text" readonly>
+        <label for="pairToken">Encrypted transfer code from phone</label>
+        <textarea id="pairToken" rows="4" autocomplete="off" spellcheck="false"></textarea>
+        <button id="acceptPhonePair" type="button">Finish phone pairing</button>
         <button id="refreshPair" type="button">Create new pairing code</button>
         <p class="hint">Pairing codes expire after five minutes. <button id="showTvLogin" class="link-button" type="button">Use TV login instead</button></p>
       </div>
