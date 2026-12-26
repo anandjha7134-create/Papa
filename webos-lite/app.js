@@ -238,8 +238,8 @@
             message("The phone sent an incomplete MEGA session. Pair again.", "error");
             return;
         }
-        if (!/^[A-Za-z0-9_-]{43}$/.test(data.sid)) {
-            message("The phone sent an invalid MEGA session ID.", "error");
+        if (!window.MegaLiteAuth || !window.MegaLiteAuth.isValidSessionId(data.sid)) {
+            message("The phone sent an invalid MEGA session ID. Sign in again on the phone and create a fresh transfer code.", "error");
             return;
         }
         try {
@@ -938,7 +938,8 @@
             }
             hasSavedSession = !!(saved && typeof saved.sid === "string" && typeof saved.masterKey === "string" &&
                     typeof saved.userId === "string" && typeof saved.email === "string" &&
-                    /^[A-Za-z0-9_-]{43}$/.test(saved.sid) && saved.userId && saved.email);
+                    window.MegaLiteAuth && window.MegaLiteAuth.isValidSessionId(saved.sid) &&
+                    saved.userId && saved.email);
             if (hasSavedSession) {
                 try { hasSavedSession = bytesFromBase64(saved.masterKey).length === 16; }
                 catch (keyError) { hasSavedSession = false; }

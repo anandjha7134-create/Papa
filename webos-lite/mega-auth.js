@@ -186,6 +186,19 @@
         return bytes;
     }
 
+    function isValidSessionId(value) {
+        var bytes;
+        var expectedLength;
+        if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) { return false; }
+        expectedLength = value.length === 58 ? 43 : value.length === 43 ? 32 : 0;
+        if (!expectedLength) { return false; }
+        try {
+            bytes = fromBase64(value);
+            return bytes.length === expectedLength && base64url(bytes) === value;
+        }
+        catch (error) { return false; }
+    }
+
     function decodeUtf8(bytes) {
         var binary = "";
         var i;
@@ -343,6 +356,7 @@
                 var detail = value === -9 ? "Invalid MEGA email or password, or the account could not be found (error -9)." :
                     value === -16 ? "This MEGA account is blocked (error -16). Contact MEGA support." :
                     value === -26 ? "MEGA requires a two-factor code (error -26)." :
+                    value === -15 ? "MEGA rejected the session (error -15). The session ID is invalid or expired; sign in again." :
                     value === -4 ? "MEGA temporarily rate-limited this login. Wait and try again." :
                     value === -6 ? "MEGA temporarily blocked additional login attempts." :
                     "MEGA rejected the login (error " + value + "). Check the email, password, and MFA code.";
@@ -674,12 +688,23 @@
                         if (decryptedSession.length !== 255 || userHandle !== accountResult.u) {
                             throw new Error("The password or decrypted MEGA session did not validate.");
                         }
-                        return {
-                            sid: base64url(decryptedSession.slice(0, 43)),
+                        var sid = base64url(decryptedSession.slice(0, 43));
+                        if (!isValidSessionId(sid)) {
+                            throw new Error("MEGA returned a malformed session ID after RSA decryption.");
+                        }
+                        var session = {
+                            sid: sid,
                             masterKey: base64url(masterKey),
                             userId: accountResult.u,
                             email: normalizedEmail
                         };
+                        progress("Step 2/3: Verifying the MEGA session...");
+                        return apiRequest({ a: "ug" }, sid, hashcashProgress).then(function () {
+                            return session;
+                        }).catch(function (error) {
+                            error.pairStep = "Step 2/3 (MEGA session validation)";
+                            throw error;
+                        });
                     });
                 });
             });
@@ -694,6 +719,7 @@
     root.MegaLiteAuth = {
         login: login,
         request: apiRequest,
+        isValidSessionId: isValidSessionId,
         _test: {
             encryptBlock: function (key, block) { return encryptExpanded(expandKey(key), block); },
             legacyPasswordKey: legacyPasswordKey,
