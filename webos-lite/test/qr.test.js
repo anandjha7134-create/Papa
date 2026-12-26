@@ -266,11 +266,11 @@ function decodeUrl(matrix) {
     return String.fromCharCode.apply(null, bytes);
 }
 
-var pairingUrl = "https://jhasahib9871-dev.github.io/webclient/webos-lite/pair.html#topic=mega-tv-pair-1234567890abcdef&key=000102030405060708090a0b0c0d0e0f";
+var pairingUrl = "https://anandjha7134-create.github.io/Papa/webos-lite/pair.html#topic=mega-tv-pair-1234567890abcdef&key=000102030405060708090a0b0c0d0e0f";
 var matrix = qrContext.window.MegaLiteQR.encode(pairingUrl);
 var recovered = decodeUrl(matrix);
 assert.strictEqual(recovered, pairingUrl);
-assert.ok(recovered.indexOf("jhasahib9871-dev.github.io") !== -1);
+assert.ok(recovered.indexOf("anandjha7134-create.github.io/Papa") !== -1);
 assert.ok(matrix.length >= 21 && matrix.length <= 57);
 [
     { text: "1234567890", version: 1 },

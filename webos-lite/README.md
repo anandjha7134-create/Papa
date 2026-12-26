@@ -10,4 +10,4 @@ Photo previews are limited to 20 MB. MP4/M4V/WebM video and MP3/M4A audio are de
 
 After successful sign-in the app loads and decrypts the MEGA drive file list, including folders and ISO/CSO game files. Selecting an ISO/CSO immediately opens the Cloud PSP player and connects to a decrypted `.webos-psp-session.json` file in the drive root, or to the ntfy topic from the `Start Cloud PSP session` workflow. The topic is saved on the TV for the next launch. A game is not run locally on the TV.
 
-The IPK workflow packages `webos-lite/`. The phone-pairing QR points to `https://jhasahib9871-dev.github.io/webclient/webos-lite/pair.html`; GitHub Pages must be configured for this repository before that URL is available. The same short URL and PIN are shown on the TV for camera-free pairing.
+The IPK workflow packages `webos-lite/`. The phone-pairing QR points to `https://anandjha7134-create.github.io/Papa/webos-lite/pair.html`; GitHub Pages must be configured for this repository before that URL is available. The same short URL and PIN are shown on the TV for camera-free pairing.

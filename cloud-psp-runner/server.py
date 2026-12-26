@@ -18,7 +18,7 @@ HOST = os.environ.get("PSP_BIND", "127.0.0.1")
 PORT = int(os.environ.get("PSP_PORT", "8765"))
 TOKEN = os.environ.get("PSP_SESSION_TOKEN", "")
 DISPLAY = os.environ.get("DISPLAY", ":99")
-FRAME_SIZE = (480, 272)
+FRAME_SIZE = (960, 544)
 FRAME_BOUNDARY = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
 clients = set()
 clients_lock = threading.Lock()
@@ -27,7 +27,7 @@ gamepad = None
 gamepad_events = {}
 gamepad_keys = {}
 gamepad_lock = threading.Lock()
-PAGES_ORIGIN = "https://anandjhaji7134-dev.github.io"
+PAGES_ORIGIN = "https://anandjha7134-create.github.io"
 button_codes = {
     "0": "BTN_SOUTH", "1": "BTN_EAST", "2": "BTN_WEST", "3": "BTN_NORTH",
     "4": "BTN_TL", "5": "BTN_TR", "6": "BTN_TL2", "7": "BTN_TR2",
@@ -141,7 +141,7 @@ def start_capture():
     return subprocess.Popen(
         [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-f", "x11grab", "-framerate", "60",
+            "-f", "x11grab", "-framerate", "30",
             "-video_size", "{}x{}".format(*FRAME_SIZE),
             "-i", DISPLAY,
             "-an", "-f", "image2pipe", "-vcodec", "mjpeg",

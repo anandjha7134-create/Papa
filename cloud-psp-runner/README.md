@@ -1,6 +1,6 @@
 # Cloud PSP runner
 
-`start.sh` logs in with MEGAcmd, downloads and decrypts one `.iso`/`.cso` from the configured MEGA account, starts PPSSPP at 480x272 in Xvfb, captures MJPEG video and raw PCM audio, then publishes the public tunnel URL and a random bearer token to an ntfy topic. The game file and MEGAcmd log are kept in a private temporary directory and removed on exit. The HTTP video stream keeps only the newest queued JPEG frame so slow clients do not build up stale frames; JPEG encoding uses FFmpeg's quality scale setting.
+`start.sh` logs in with MEGAcmd, downloads and decrypts one `.iso`, `.cso`, or `.pbp` file from the configured MEGA account, starts PPSSPP at 960x544 in Xvfb, captures 30-fps MJPEG video and raw PCM audio, then publishes the public tunnel URL and a random bearer token to an ntfy topic. The game file and MEGAcmd log are kept in a private temporary directory and removed on exit. The HTTP video stream keeps only the newest queued JPEG frame so slow clients do not build up stale frames; JPEG encoding uses FFmpeg's quality scale setting.
 
 Required environment: `MEGA_EMAIL`, `MEGA_PASSWORD`, `MEGA_TARGET_PATH`, `NTFY_TOPIC` (optional), and optionally `PSP_PORT`. Install MEGAcmd, PPSSPP SDL, Xvfb, FFmpeg, cloudflared, curl, Python 3, and python3-evdev with access to `/dev/uinput` before starting.
 

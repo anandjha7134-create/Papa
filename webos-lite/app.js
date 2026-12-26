@@ -56,7 +56,7 @@
         $("phonePairPanel").classList.remove("hidden");
         $("pairPin").textContent = state.pin;
         $("pairToken").value = "";
-        var url = "https://jhasahib9871-dev.github.io/webclient/webos-lite/pair.html#key=" +
+        var url = "https://anandjha7134-create.github.io/Papa/webos-lite/pair.html#key=" +
             encodeURIComponent(state.key);
         window.MegaLiteQR.draw($("pairQr"), url);
         window.MegaLiteQR.draw($("registerQr"), "https://mega.nz/register");
@@ -72,7 +72,9 @@
     }
 
     function bytesFromBase64(value) {
-        var raw = window.atob(value.replace(/-/g, "+").replace(/_/g, "/"));
+        var normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+        while (normalized.length % 4) { normalized += "="; }
+        var raw = window.atob(normalized);
         var bytes = new Uint8Array(raw.length);
         var i;
         for (i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
@@ -95,6 +97,10 @@
     }
 
     function decryptMegaEcb(key, ciphertext) {
+        if (window.MegaLiteAuth && window.MegaLiteAuth._test &&
+                window.MegaLiteAuth._test.decryptEcb) {
+            return window.MegaLiteAuth._test.decryptEcb(key, ciphertext);
+        }
         var output = new Uint8Array(ciphertext.length);
         var chain = new Uint8Array(16);
         var blocks = [];
@@ -124,6 +130,10 @@
     }
 
     function decryptMegaCbc(key, ciphertext) {
+        if (window.MegaLiteAuth && window.MegaLiteAuth._test &&
+                window.MegaLiteAuth._test.decryptCbc) {
+            return window.MegaLiteAuth._test.decryptCbc(key, ciphertext, new Uint8Array(16));
+        }
         if (!ciphertext.length || ciphertext.length % 16) { return Promise.reject(new Error("Invalid encrypted MEGA attributes.")); }
         var last = ciphertext.slice(ciphertext.length - 16);
         var padding = new Uint8Array(16);
@@ -144,7 +154,7 @@
 
     function decodeNode(node) {
         var keyString = node.k && node.k.split(":").pop();
-        if (!keyString || !node.at) { return Promise.resolve(node); }
+        if (!keyString) { return Promise.resolve(node); }
         var masterKey;
         try { masterKey = bytesFromBase64(state.masterKey); }
         catch (error) { return Promise.reject(new Error("The paired MEGA master key is invalid.")); }
@@ -156,8 +166,10 @@
                 for (index = 0; index < 16; index++) { node.aesKey[index] = nodeKey[index] ^ nodeKey[index + 16]; }
                 node.nonce = nodeKey.slice(16, 24);
             }
+            if (!node.at) { return null; }
             return decryptMegaCbc(nodeKey.slice(0, 16), bytesFromBase64(node.at));
         }).then(function (attributes) {
+            if (attributes === null) { return node; }
             var text = decodeUtf8(attributes).replace(/\u0000+$/g, "");
             var marker = text.indexOf("MEGA");
             if (marker !== -1) { text = text.slice(marker + 4); }
@@ -382,18 +394,41 @@
                 $("photo").src = URL.createObjectURL(blob);
             });
         }
-        else if (/\.(mp4|m4v|mov|webm)$/i.test(name)) {
+        else if (/\.(mp4|m4v|mov|webm|mkv)$/i.test(name)) {
             $("video").classList.remove("hidden");
-            streamNode(node, $("video"), /\.webm$/i.test(name) ? "video/webm" : "video/mp4");
+            var videoType = /\.webm$/i.test(name) ? "video/webm" :
+                /\.mkv$/i.test(name) ? "video/x-matroska" : "video/mp4";
+            if (!window.MediaSource || !window.MediaSource.isTypeSupported ||
+                    !window.MediaSource.isTypeSupported(videoType)) {
+                message("Streaming is unavailable; downloading AES-128-CTR decrypted video…", "success");
+                downloadNode(node, function (error, blob) {
+                    if (error) { message("Video fallback failed: " + error.message, "error"); return; }
+                    $("video").src = URL.createObjectURL(blob);
+                });
+            }
+            else {
+                streamNode(node, $("video"), videoType);
+            }
         }
         else if (/\.(mp3|m4a)$/i.test(name)) {
             $("audio").classList.remove("hidden");
-            streamNode(node, $("audio"), /\.mp3$/i.test(name) ? "audio/mpeg" : "audio/mp4");
+            var audioType = /\.mp3$/i.test(name) ? "audio/mpeg" : "audio/mp4";
+            if (!window.MediaSource || !window.MediaSource.isTypeSupported ||
+                    !window.MediaSource.isTypeSupported(audioType)) {
+                message("Streaming is unavailable; downloading AES-128-CTR decrypted audio…", "success");
+                downloadNode(node, function (error, blob) {
+                    if (error) { message("Audio fallback failed: " + error.message, "error"); return; }
+                    $("audio").src = URL.createObjectURL(blob);
+                });
+            }
+            else {
+                streamNode(node, $("audio"), audioType);
+            }
         }
         else if (/\.(ogg|wav)$/i.test(name)) {
             message("This audio format cannot be streamed by the TV browser.", "error");
         }
-        if (/\.(iso|cso)$/i.test(name)) {
+        if (/\.(iso|cso|pbp)$/i.test(name)) {
             $("playCloud").classList.remove("hidden");
             startCloud();
         }
@@ -417,7 +452,15 @@
                         return window.crypto.subtle.decrypt({ name: "AES-CTR", counter: counter, length: 64 }, key, xhr.response);
                     })
                     .then(function (plain) { callback(null, new Blob([plain])); })
-                    .catch(function () { callback(new Error("Could not decrypt the MEGA file.")); });
+                    .catch(function () {
+                        if (window.MegaLiteAuth && window.MegaLiteAuth._test &&
+                                window.MegaLiteAuth._test.decryptCtr) {
+                            window.MegaLiteAuth._test.decryptCtr(node.aesKey, counter, new Uint8Array(xhr.response))
+                                .then(function (plain) { callback(null, new Blob([plain])); })
+                                .catch(function () { callback(new Error("Could not decrypt the MEGA file.")); });
+                        }
+                        else { callback(new Error("Could not decrypt the MEGA file.")); }
+                    });
             };
             xhr.onerror = function () { callback(new Error("The file server could not be reached.")); };
             xhr.ontimeout = function () { callback(new Error("The file download timed out.")); };
@@ -560,8 +603,22 @@
                 if (state.mediaRequest === xhr) { state.mediaRequest = null; }
                 callback(null, bytes.slice(start - alignedStart, start - alignedStart + end - start));
             }).catch(function () {
-                if (state.mediaRequest === xhr) { state.mediaRequest = null; }
-                callback(new Error("Could not decrypt a MEGA media chunk."));
+                if (window.MegaLiteAuth && window.MegaLiteAuth._test &&
+                        window.MegaLiteAuth._test.decryptCtr) {
+                    window.MegaLiteAuth._test.decryptCtr(node.aesKey, counter, new Uint8Array(encrypted))
+                        .then(function (plain) {
+                            if (state.mediaRequest === xhr) { state.mediaRequest = null; }
+                            callback(null, plain.slice(start - alignedStart, start - alignedStart + end - start));
+                        })
+                        .catch(function () {
+                            if (state.mediaRequest === xhr) { state.mediaRequest = null; }
+                            callback(new Error("Could not decrypt a MEGA media chunk."));
+                        });
+                }
+                else {
+                    if (state.mediaRequest === xhr) { state.mediaRequest = null; }
+                    callback(new Error("Could not decrypt a MEGA media chunk."));
+                }
             });
         };
         xhr.onerror = function () {
@@ -744,7 +801,7 @@
             $("cloudScreen").classList.add("hidden");
             $("cloudControls").classList.add("hidden");
             stopMediaStream();
-            if (state.currentNode && /\.(iso|cso)$/i.test(state.currentNode.name || "")) {
+            if (state.currentNode && /\.(iso|cso|pbp)$/i.test(state.currentNode.name || "")) {
                 $("playCloud").classList.remove("hidden");
             }
             if (state.streamSocket) { state.streamSocket.close(); state.streamSocket = null; }
@@ -783,7 +840,10 @@
         }
         if (state.streamSocket && state.streamSocket.readyState === 1 &&
                 (event.keyCode === 13 || event.keyCode === 37 || event.keyCode === 38 ||
-                    event.keyCode === 39 || event.keyCode === 40)) {
+                    event.keyCode === 39 || event.keyCode === 40 || event.keyCode === 65 ||
+                    event.keyCode === 68 || event.keyCode === 81 || event.keyCode === 69 ||
+                    event.keyCode === 83 || event.keyCode === 87 || event.keyCode === 88 ||
+                    event.keyCode === 90 || event.keyCode === 67)) {
             setKeyboardButton(event.keyCode, true);
             event.preventDefault();
             return;
@@ -826,7 +886,11 @@
 
     function sendCloudInput() {
         var buttons = state.gamepadButtons.slice();
-        var keyMap = { 13: 0, 37: 14, 38: 12, 39: 15, 40: 13 };
+        var keyMap = {
+            13: 0, 37: 14, 38: 12, 39: 15, 40: 13,
+            65: 14, 68: 15, 87: 12, 83: 13,
+            88: 1, 90: 2, 67: 3, 81: 4, 69: 5
+        };
         Object.keys(state.keyboardButtons).forEach(function (keyCode) {
             if (state.keyboardButtons[keyCode] && buttons.indexOf(keyMap[keyCode]) === -1) {
                 buttons.push(keyMap[keyCode]);
@@ -838,7 +902,10 @@
     }
 
     function setKeyboardButton(keyCode, pressed) {
-        if (keyCode !== 13 && keyCode !== 37 && keyCode !== 38 && keyCode !== 39 && keyCode !== 40) { return; }
+        if (keyCode !== 13 && keyCode !== 37 && keyCode !== 38 && keyCode !== 39 &&
+                keyCode !== 40 && keyCode !== 65 && keyCode !== 68 && keyCode !== 81 &&
+                keyCode !== 69 && keyCode !== 83 && keyCode !== 87 && keyCode !== 88 &&
+                keyCode !== 90 && keyCode !== 67) { return; }
         state.keyboardButtons[keyCode] = pressed;
         sendCloudInput();
     }
@@ -895,7 +962,10 @@
 
     function keyup(event) {
         if (event.keyCode === 13 || event.keyCode === 37 || event.keyCode === 38 ||
-                event.keyCode === 39 || event.keyCode === 40) {
+                event.keyCode === 39 || event.keyCode === 40 || event.keyCode === 65 ||
+                event.keyCode === 68 || event.keyCode === 81 || event.keyCode === 69 ||
+                event.keyCode === 83 || event.keyCode === 87 || event.keyCode === 88 ||
+                event.keyCode === 90 || event.keyCode === 67) {
             setKeyboardButton(event.keyCode, false);
             if (event.preventDefault) { event.preventDefault(); }
         }

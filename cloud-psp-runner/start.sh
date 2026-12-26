@@ -10,11 +10,11 @@ require_command() {
 
 : "${MEGA_EMAIL:?Set the MEGA_EMAIL environment variable.}"
 : "${MEGA_PASSWORD:?Set the MEGA_PASSWORD environment variable.}"
-: "${MEGA_TARGET_PATH:?Set MEGA_TARGET_PATH to an ISO/CSO path in your MEGA drive.}"
+: "${MEGA_TARGET_PATH:?Set MEGA_TARGET_PATH to an ISO/CSO/PBP path in your MEGA drive.}"
 
 case "$MEGA_TARGET_PATH" in
-    /*.iso|/*.ISO|/*.cso|/*.CSO) ;;
-    *) echo "MEGA_TARGET_PATH must be an absolute MEGA path ending in .iso or .cso." >&2; exit 1 ;;
+    /*.iso|/*.ISO|/*.cso|/*.CSO|/*.pbp|/*.PBP) ;;
+    *) echo "MEGA_TARGET_PATH must be an absolute MEGA path ending in .iso, .cso, or .pbp." >&2; exit 1 ;;
 esac
 
 require_command mega-login
@@ -62,7 +62,7 @@ mega-get "$MEGA_TARGET_PATH" "$GAME_FILE" >>"$MEGA_LOG" 2>&1 || {
 
 pulseaudio --start --exit-idle-time=-1
 PULSE_SINK_ID=$(pactl load-module module-null-sink sink_name=psp)
-xvfb-run -a -s "-screen 0 480x272x24 -nolisten tcp" sh -c '
+xvfb-run -a -s "-screen 0 960x544x24 -nolisten tcp" sh -c '
     export PULSE_SINK=psp
     python3 "$1/server.py" &
     server_pid=$!

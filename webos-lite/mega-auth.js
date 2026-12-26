@@ -399,6 +399,38 @@
             });
     }
 
+    function decryptCbc(keyBytes, ciphertext, iv) {
+            if (!ciphertext.length || ciphertext.length % 16) {
+                return Promise.reject(new Error("MEGA returned invalid AES-CBC attributes."));
+            }
+            var initialVector = iv || new Uint8Array(16);
+            return root.crypto.subtle.importKey("raw", keyBytes, "AES-CBC", false, ["decrypt"])
+                .then(function (cryptoKey) {
+                    return root.crypto.subtle.decrypt({ name: "AES-CBC", iv: initialVector }, cryptoKey, ciphertext);
+                })
+                .then(function (plain) { return new Uint8Array(plain); });
+    }
+
+    function decryptCtr(keyBytes, initialCounter, ciphertext) {
+            var expandedKey = expandKey(keyBytes);
+            var plain = new Uint8Array(ciphertext.length);
+            var counter = new Uint8Array(initialCounter);
+            var offset;
+            for (offset = 0; offset < ciphertext.length; offset += 16) {
+                var keystream = encryptExpanded(expandedKey, counter);
+                var length = Math.min(16, ciphertext.length - offset);
+                var index;
+                for (index = 0; index < length; index++) {
+                    plain[offset + index] = ciphertext[offset + index] ^ keystream[index];
+                }
+                for (index = 15; index >= 0; index--) {
+                    counter[index] = (counter[index] + 1) & 255;
+                    if (counter[index] !== 0) { break; }
+                }
+            }
+            return Promise.resolve(plain);
+    }
+
     function parsePrivateKey(bytes) {
         var position = 0;
         var values = [];
@@ -726,6 +758,8 @@
             legacyUserHash: legacyUserHash,
             rawRsaDecrypt: rawRsaDecrypt,
             decryptEcb: decryptEcb,
+            decryptCbc: decryptCbc,
+            decryptCtr: decryptCtr,
             parsePrivateKey: parsePrivateKey,
             apiUrl: apiUrl,
             requestJson: requestJson,

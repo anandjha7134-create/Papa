@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mega_target_path:
-        description: MEGA path to a game file ending in .iso or .cso
+        description: MEGA path to a game file ending in .iso, .cso, or .pbp
         required: true
         type: string
       ntfy_topic:
@@ -41,8 +41,8 @@ jobs:
           TARGET_PATH: ${{ inputs.mega_target_path }}
         run: |
           case "$TARGET_PATH" in
-            /*.iso|/*.ISO|/*.cso|/*.CSO) ;;
-            *) echo "::error::The MEGA path must be absolute and end in .iso or .cso."; exit 1 ;;
+            /*.iso|/*.ISO|/*.cso|/*.CSO|/*.pbp|/*.PBP) ;;
+            *) echo "::error::The MEGA path must be absolute and end in .iso, .cso, or .pbp."; exit 1 ;;
           esac
       - name: Start cloud runner
         env:
