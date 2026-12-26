@@ -8,13 +8,15 @@ var webcrypto = nodeCrypto.webcrypto;
 var authScript = fs.readFileSync(__dirname + "/../mega-auth.js", "utf8");
 var pairScript = fs.readFileSync(__dirname + "/../pair-crypto.js", "utf8");
 var appScript = fs.readFileSync(__dirname + "/../app.js", "utf8");
+var repositoryRsaSource = fs.readFileSync(__dirname + "/../../nodedec.js", "utf8");
+var repositoryLoginSource = fs.readFileSync(__dirname + "/../../js/security.js", "utf8");
 var email = "test@example.test";
 var password = "fixture-password";
 var userId = "abcdefghijk";
 var masterKey = Buffer.alloc(16, 0x42);
 var rsa = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048, publicExponent: 65537 });
 var jwk = rsa.privateKey.export({ format: "jwk" });
-var privateKey = serializePrivateKey([jwk.p, jwk.q, jwk.d, jwk.qi]);
+var privateKey = serializePrivateKey([jwk.q, jwk.p, jwk.d, jwk.qi]);
 var sessionPlain = Buffer.alloc(255, 0x5a);
 var sidBytes;
 var rawBlock;
@@ -100,6 +102,31 @@ function makeAuthHarness(ugResponse) {
     return { browser: browser, requests: requests };
 }
 
+function decryptFixtureWithRepositoryCode(ciphertext) {
+    var match = /function crypto_rsadecrypt\(ciphertext, privkey\) \{[\s\S]*?\n\}/.exec(repositoryRsaSource);
+    var rsaContext = {
+        asmCrypto: {
+            bytes_to_string: function (bytes) { return Buffer.from(bytes).toString("binary"); },
+            RSA_RAW: {
+                decrypt: function (input) {
+                    return nodeCrypto.privateDecrypt({
+                        key: rsa.privateKey,
+                        padding: nodeCrypto.constants.RSA_NO_PADDING
+                    }, Buffer.from(input, "binary"));
+                }
+            }
+        },
+        d: 0,
+        srvlog2: function () {}
+    };
+    assert.ok(match, "the repository MEGA RSA session decoder must be present");
+    vm.runInNewContext(match[0] + "\nthis.crypto_rsadecrypt = crypto_rsadecrypt;", rsaContext);
+    return rsaContext.crypto_rsadecrypt(
+        Buffer.concat([Buffer.from([8, 0]), ciphertext]).toString("binary"),
+        [Buffer.alloc(256)]
+    );
+}
+
 function runEndToEnd() {
     var harness = makeAuthHarness([{}]);
     return harness.browser.MegaLiteAuth.login(email, password, "").then(function (session) {
@@ -107,6 +134,8 @@ function runEndToEnd() {
         var pin = "4829";
         var key = harness.browser.MegaLitePairCrypto.keyFromPin(pin);
         assert.strictEqual(session.sid, expectedSid);
+        assert.strictEqual(expectedSid.length, 58,
+            "MEGA encodes the first 43 decrypted session bytes as an unpadded base64url SID");
         assert.strictEqual(session.masterKey, toBase64Url(masterKey));
         assert.strictEqual(session.userId, userId);
         assert.strictEqual(session.email, email);
@@ -156,11 +185,20 @@ encryptedCsid = nodeCrypto.publicEncrypt({
     padding: nodeCrypto.constants.RSA_NO_PADDING
 }, rawBlock);
 accountResult = {
-    k: encryptedMasterKey.toString("base64"),
-    privk: privateKey.toString("base64"),
-    csid: Buffer.concat([Buffer.from([8, 0]), encryptedCsid]).toString("base64"),
+    k: toBase64Url(encryptedMasterKey),
+    privk: toBase64Url(privateKey),
+    csid: toBase64Url(Buffer.concat([Buffer.from([8, 0]), encryptedCsid])),
     u: userId
 };
+assert.strictEqual(
+    decryptFixtureWithRepositoryCode(fromBase64Url(accountResult.csid).slice(2)).slice(0, 255),
+    sessionPlain.toString("binary"),
+    "fixture csid must decode using the repository's MEGA crypto_rsadecrypt implementation"
+);
+assert.ok(
+    repositoryLoginSource.indexOf("var decryptedSessionIdSubstring = decryptedSessionId.substr(0, 43);") !== -1,
+    "the session ID fixture must match the production MEGA login extraction"
+);
 
 runEndToEnd().then(runRejectedSession).catch(function (error) {
     console.error(error.stack || error.message);
